@@ -28,6 +28,7 @@ import select
 import shlex
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -135,8 +136,9 @@ MIN_AMD_UNIFIED_CU = 8
 INTEL_FAMILIES = {"0xb080": "intel-arc-b390", "0x64a0": "intel-arc-140v", "0xe20b": "intel-arc-b580"}
 # What a runtime's `gpus` may name besides a GPU class: every GPU of a vendor.
 VENDORS = ("amd", "intel", "nvidia", "qualcomm")
-# Mesa lets its Intel and Qualcomm Turnip drivers address three quarters of RAM. On Intel, the
-# kernel's ttm.pages_limit (half of RAM unless raised) caps what the driver may map of it.
+# Mesa's default Turnip unified heap heuristic is 75% of RAM above 4 GiB (an estimate for
+# supported Adreno hardware; Turnip can also cap further by GPU VA size or heap config). On
+# Intel, the kernel's ttm.pages_limit (half of RAM unless raised) caps what the driver may map.
 INTEL_MEMORY_SHARE = 0.75
 QUALCOMM_MEMORY_SHARE = 0.75
 # NVIDIA platforms whose GPU shares the system's memory. The N1x is the GB10's GPU in a
@@ -556,12 +558,12 @@ def nvidia_gpus():
   return gpus
 
 
-def qualcomm_gpus(platform, ram_gib, compatible_path="/proc/device-tree/compatible", drm_root="/sys/class/drm"):
+def qualcomm_gpus(platform, ram_gib, compatible_path="/proc/device-tree/compatible", drm_root="/sys/class/drm", dev_root="/dev/dri"):
   """Unified Qualcomm Adreno GPU exposed through msm/msm_dpu DRM and Mesa Turnip.
 
   Accepts both aarch64-qualcomm (UEFI Snapdragon laptops) and plain aarch64 (non-UEFI
   device-tree Snapdragon handhelds and boards, per omacom/omarchy#17977). Requires both a
-  known device-tree compatible token and a live msm/msm_dpu DRM render node."""
+  known device-tree compatible token and a present msm/msm_dpu DRM character device."""
   if platform not in ("aarch64", "aarch64-qualcomm"):
     return []
   try:
@@ -580,8 +582,13 @@ def qualcomm_gpus(platform, ram_gib, compatible_path="/proc/device-tree/compatib
   for render in renders:
     driver = os.path.basename(os.path.realpath(os.path.join(drm_root, render, "device", "driver")))
     if driver in ("msm", "msm_dpu"):
-      render_node = f"/dev/dri/{render}"
-      break
+      candidate = os.path.join(dev_root, render)
+      try:
+        if stat.S_ISCHR(os.stat(candidate).st_mode):
+          render_node = f"/dev/dri/{render}"
+          break
+      except OSError:
+        continue
   if not render_node:
     return []
   memory = round(ram_gib * QUALCOMM_MEMORY_SHARE, 2)

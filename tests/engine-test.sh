@@ -224,6 +224,9 @@ check("best treats the N1x and GB10 as one class", any("same selectors" in e for
 # and UEFI Snapdragon X2 Elite laptops (platform aarch64-qualcomm) report unified Turnip GPUs capped
 # at 75% of RAM while leaving existing RAM_CLASSES unchanged so best.toml entries are preserved.
 qcom_dir = Path(os.environ["HOME"]) / "qcom-drm"
+qcom_dev = Path(os.environ["HOME"]) / "qcom-dev"
+qcom_dev.mkdir(parents=True)
+(qcom_dev / "renderD128").symlink_to("/dev/null")
 (qcom_dir / "drivers" / "msm_dpu").mkdir(parents=True)
 (qcom_dir / "devices" / "gpu").mkdir(parents=True)
 (qcom_dir / "devices" / "gpu" / "driver").symlink_to(qcom_dir / "drivers" / "msm_dpu")
@@ -241,7 +244,7 @@ with patch.object(a, "platform_name", return_value="aarch64"), \
      patch.object(a, "intel_gpus", return_value=[]), \
      patch.object(a, "nvidia_gpus", return_value=[]), \
      patch.object(a, "meminfo", return_value={"MemTotal": int(15.14 * 2**30)}), \
-     patch.object(a, "qualcomm_gpus", side_effect=lambda p, r: real_qualcomm_gpus(p, r, str(dt_portal), str(qcom_dir))):
+     patch.object(a, "qualcomm_gpus", side_effect=lambda p, r: real_qualcomm_gpus(p, r, str(dt_portal), str(qcom_dir), str(qcom_dev))):
   portal = a.machine_profile()
 check("a non-UEFI SM8550/QCS8550 device is detected as qualcomm-adreno-740 with 75% Turnip heap",
       portal["ram_class"] == 32
@@ -252,16 +255,17 @@ with patch.object(a, "platform_name", return_value="aarch64-qualcomm"), \
      patch.object(a, "intel_gpus", return_value=[]), \
      patch.object(a, "nvidia_gpus", return_value=[]), \
      patch.object(a, "meminfo", return_value={"MemTotal": int(46.54 * 2**30)}), \
-     patch.object(a, "qualcomm_gpus", side_effect=lambda p, r: real_qualcomm_gpus(p, r, str(dt_glymur), str(qcom_dir))):
+     patch.object(a, "qualcomm_gpus", side_effect=lambda p, r: real_qualcomm_gpus(p, r, str(dt_glymur), str(qcom_dir), str(qcom_dev))):
   x2 = a.machine_profile()
 check("a Snapdragon X2 Elite (qcom,glymur) is detected as qualcomm-x2-elite with 75% Turnip heap",
       x2["ram_class"] == 64
       and [(g["vendor"], g["family"], g["render_node"], g["unified"], g["memory_gib"]) for g in x2["gpus"]]
       == [("qualcomm", "qualcomm-x2-elite", "/dev/dri/renderD128", True, 34.9)], str(x2))
-check("unknown Qualcomm SoCs, non-ARM platforms, and missing DRM nodes return no Qualcomm GPU",
-      a.qualcomm_gpus("aarch64-qualcomm", 46.54, str(dt_other), str(qcom_dir)) == []
-      and a.qualcomm_gpus("x86", 15.14, str(dt_portal), str(qcom_dir)) == []
-      and a.qualcomm_gpus("aarch64", 15.14, str(dt_portal), str(qcom_dir / "no-drm")) == [])
+check("unknown Qualcomm SoCs, non-ARM platforms, missing DRM sysfs, and absent /dev/dri char nodes return no Qualcomm GPU",
+      a.qualcomm_gpus("aarch64-qualcomm", 46.54, str(dt_other), str(qcom_dir), str(qcom_dev)) == []
+      and a.qualcomm_gpus("x86", 15.14, str(dt_portal), str(qcom_dir), str(qcom_dev)) == []
+      and a.qualcomm_gpus("aarch64", 15.14, str(dt_portal), str(qcom_dir / "no-drm"), str(qcom_dev)) == []
+      and a.qualcomm_gpus("aarch64", 15.14, str(dt_portal), str(qcom_dir), str(qcom_dir / "no-dev")) == [])
 qcom_rt = dict(runtime, gpus=["qualcomm-adreno-740"], run={"devices": ["render"]})
 check("runtime accepts qualcomm-adreno-740 with render device and rejects kfd",
       not a.validate_runtime("qcom-rt", qcom_rt)
